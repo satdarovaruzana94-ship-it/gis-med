@@ -1,0 +1,314 @@
+openapi: 3.0.3
+info:
+  title: ГИС-МЕД — API приемки и учета маркированных лекарств
+  version: 1.0.0
+  description: >
+    Сервис предназначен для автоматизации приемки партий лекарств на аптечный склад больницы
+    (Кладовщик склада, Старшая медсестра), проверки DataMatrix в ИС «Честный Знак» и учета остатков.
+servers:
+  - url: http://localhost:8000
+    description: Локальный сервер разработки (Python FastAPI)
+
+tags:
+  - name: Партии
+    description: Работа с batches и batch_items (Кладовщик склада, Старшая медсестра)
+  - name: Проверка кодов
+    description: Асинхронная валидация DataMatrix в ИС «Честный Знак» (marking_codes)
+  - name: Склад
+    description: Оприходование и остатки препаратов по GTIN (products)
+  - name: Списания
+    description: Выдача лекарств в отделения больницы (writeoffs, departments)
+
+paths:
+  /api/v1/batches/{batch_id}:
+    get:
+      tags:
+        - Партии
+      summary: Получить статус и данные партии по ID
+      operationId: getBatchById
+      parameters:
+        - name: batch_id
+          in: path
+          required: true
+          description: PK таблицы batches
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            example: 101
+      responses:
+        '200':
+          description: Данные партии (pending, accepted или rejected)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/packages/verify:
+    post:
+      tags:
+        - Проверка кодов
+      summary: Асинхронная проверка массива DataMatrix кодов
+      operationId: verifyPackages
+      description: >
+        Передает массив отсканированных кодов в ИС «Честный Знак». При валидности кодов партия
+        оприходуется; при выявлении невалидных кодов формируется акт расхождений и партия блокируется.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyPackagesRequest'
+      responses:
+        '202':
+          description: Массив кодов принят в асинхронную проверку
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerifyPackagesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stock/balance:
+    get:
+      tags:
+        - Склад
+      summary: Запрос остатков по GTIN
+      operationId: getStockBalance
+      description: Возвращает количество верифицированных упаковок на аптечном складе из products и marking_codes.
+      parameters:
+        - name: gtin
+          in: query
+          required: true
+          description: 14-значный код препарата (GTIN)
+          schema:
+            type: string
+            pattern: '^[0-9]{14}$'
+            example: '04607001234567'
+      responses:
+        '200':
+          description: Актуальный остаток по GTIN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockBalanceResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/writeoffs:
+    post:
+      tags:
+        - Списания
+      summary: Зарегистрировать списание препарата в отделение
+      operationId: createWriteoff
+      description: Выполняется Старшей медсестрой при выдаче упаковок в отделения больницы (таблица writeoffs).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WriteoffCreateRequest'
+      responses:
+        '200':
+          description: Препарат успешно списан по отделению
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WriteoffResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  schemas:
+    BatchResponse:
+      type: object
+      properties:
+        batch_id:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 101
+        supplier_id:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 10
+        invoice_number:
+          type: string
+          maxLength: 50
+          example: 'ТН-2026-0845'
+        delivery_date:
+          type: string
+          format: date
+          example: '2026-12-27'
+        status:
+          type: string
+          enum:
+            - pending
+            - accepted
+            - rejected
+          example: accepted
+      required:
+        - batch_id
+        - supplier_id
+        - invoice_number
+        - delivery_date
+        - status
+
+    VerifyPackagesRequest:
+      type: object
+      properties:
+        batch_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: batches.batch_id
+          example: 101
+        datamatrix_codes:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: string
+            minLength: 16
+            maxLength: 150
+          example:
+            - '0104607001234567215A1B2C3D4E5F6'
+            - '0104607001234567215X9Y8Z7W6V5U4'
+      required:
+        - batch_id
+        - datamatrix_codes
+
+    VerifyPackagesResponse:
+      type: object
+      properties:
+        task_id:
+          type: string
+          format: uuid
+          example: '550e8400-e29b-41d4-a716-446655440000'
+        status:
+          type: string
+          enum:
+            - queued
+            - processing
+          example: queued
+      required:
+        - task_id
+        - status
+
+    StockBalanceResponse:
+      type: object
+      properties:
+        gtin:
+          type: string
+          pattern: '^[0-9]{14}$'
+          example: '04607001234567'
+        trade_name:
+          type: string
+          example: 'Парацитамол'
+        available_quantity:
+          type: integer
+          minimum: 0
+          example: 240
+      required:
+        - gtin
+        - trade_name
+        - available_quantity
+
+    WriteoffCreateRequest:
+      type: object
+      properties:
+        code_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: marking_codes.code_id
+          example: 5042
+        department_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: departments.department_id
+          example: 3
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 255
+          example: 'Выдача в хирургическое отделение'
+      required:
+        - code_id
+        - department_id
+        - reason
+
+    WriteoffResponse:
+      type: object
+      properties:
+        writeoff_id:
+          type: integer
+          format: int64
+          example: 12
+        code_id:
+          type: integer
+          format: int64
+          example: 5042
+        department_id:
+          type: integer
+          format: int64
+          example: 3
+        writeoff_date:
+          type: string
+          format: date-time
+          example: '2026-12-27T15:30:00'
+      required:
+        - writeoff_id
+        - code_id
+        - department_id
+        - writeoff_date
+
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+          example: BAD_REQUEST
+        message:
+          type: string
+          example: Некорректные данные запроса
+        details:
+          type: string
+          nullable: true
+      required:
+        - code
+        - message
+
+  responses:
+    BadRequest:
+      description: Неправильные параметры или данные запроса
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: BAD_REQUEST
+            message: Некорректные данные запроса
+            details: Указаны неверные или отсутствующие параметры
+    InternalError:
+      description: Внутренняя ошибка сервера
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: INTERNAL_SERVER_ERROR
+            message: Внутренняя ошибка сервера
+            details: null

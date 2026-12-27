@@ -1,0 +1,429 @@
+openapi: 3.0.3
+info:
+  description: |
+    Сервис предназначен для автоматизации приемки партий лекарств на аптечный склад больницы (Кладовщик склада, Старшая медсестра), проверки DataMatrix в ИС «Честный Знак» и учета остатков.
+  title: ГИС-МЕД — API приемки и учета маркированных лекарств
+  version: 1.0.0
+servers:
+- description: Локальный сервер разработки (Python FastAPI)
+  url: http://localhost:8000
+tags:
+- description: "Работа с batches и batch_items (Кладовщик склада, Старшая медсестр\
+    а)"
+  name: Партии
+- description: Асинхронная валидация DataMatrix в ИС «Честный Знак» (marking_codes)
+  name: Проверка кодов
+- description: Оприходование и остатки препаратов по GTIN (products)
+  name: Склад
+- description: "Выдача лекарств в отделения больницы (writeoffs, departments)"
+  name: Списания
+paths:
+  /api/v1/batches/{batch_id}:
+    get:
+      operationId: getBatchById
+      parameters:
+      - description: PK таблицы batches
+        explode: false
+        in: path
+        name: batch_id
+        required: true
+        schema:
+          example: 101
+          format: int64
+          minimum: 1
+          type: integer
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchResponse"
+          description: "Данные партии (pending, accepted или rejected)"
+        "400":
+          content:
+            application/json:
+              example:
+                code: BAD_REQUEST
+                message: Некорректные данные запроса
+                details: Указаны неверные или отсутствующие параметры
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Неправильные параметры или данные запроса
+        "500":
+          content:
+            application/json:
+              example:
+                code: INTERNAL_SERVER_ERROR
+                message: Внутренняя ошибка сервера
+                details: null
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Внутренняя ошибка сервера
+      summary: Получить статус и данные партии по ID
+      tags:
+      - Партии
+  /api/v1/packages/verify:
+    post:
+      description: |
+        Передает массив отсканированных кодов в ИС «Честный Знак». При валидности кодов партия оприходуется; при выявлении невалидных кодов формируется акт расхождений и партия блокируется.
+      operationId: verifyPackages
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyPackagesRequest"
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerifyPackagesResponse"
+          description: Массив кодов принят в асинхронную проверку
+        "400":
+          content:
+            application/json:
+              example:
+                code: BAD_REQUEST
+                message: Некорректные данные запроса
+                details: Указаны неверные или отсутствующие параметры
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Неправильные параметры или данные запроса
+        "500":
+          content:
+            application/json:
+              example:
+                code: INTERNAL_SERVER_ERROR
+                message: Внутренняя ошибка сервера
+                details: null
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Внутренняя ошибка сервера
+      summary: Асинхронная проверка массива DataMatrix кодов
+      tags:
+      - Проверка кодов
+  /api/v1/stock/balance:
+    get:
+      description: Возвращает количество верифицированных упаковок на аптечном складе
+        из products и marking_codes.
+      operationId: getStockBalance
+      parameters:
+      - description: 14-значный код препарата (GTIN)
+        explode: true
+        in: query
+        name: gtin
+        required: true
+        schema:
+          example: "04607001234567"
+          pattern: "^[0-9]{14}$"
+          type: string
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StockBalanceResponse"
+          description: Актуальный остаток по GTIN
+        "400":
+          content:
+            application/json:
+              example:
+                code: BAD_REQUEST
+                message: Некорректные данные запроса
+                details: Указаны неверные или отсутствующие параметры
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Неправильные параметры или данные запроса
+        "500":
+          content:
+            application/json:
+              example:
+                code: INTERNAL_SERVER_ERROR
+                message: Внутренняя ошибка сервера
+                details: null
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Внутренняя ошибка сервера
+      summary: Запрос остатков по GTIN
+      tags:
+      - Склад
+  /api/v1/writeoffs:
+    post:
+      description: Выполняется Старшей медсестрой при выдаче упаковок в отделения
+        больницы (таблица writeoffs).
+      operationId: createWriteoff
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WriteoffCreateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WriteoffResponse"
+          description: Препарат успешно списан по отделению
+        "400":
+          content:
+            application/json:
+              example:
+                code: BAD_REQUEST
+                message: Некорректные данные запроса
+                details: Указаны неверные или отсутствующие параметры
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Неправильные параметры или данные запроса
+        "500":
+          content:
+            application/json:
+              example:
+                code: INTERNAL_SERVER_ERROR
+                message: Внутренняя ошибка сервера
+                details: null
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Внутренняя ошибка сервера
+      summary: Зарегистрировать списание препарата в отделение
+      tags:
+      - Списания
+components:
+  responses:
+    BadRequest:
+      content:
+        application/json:
+          example:
+            code: BAD_REQUEST
+            message: Некорректные данные запроса
+            details: Указаны неверные или отсутствующие параметры
+          schema:
+            $ref: "#/components/schemas/Error"
+      description: Неправильные параметры или данные запроса
+    InternalError:
+      content:
+        application/json:
+          example:
+            code: INTERNAL_SERVER_ERROR
+            message: Внутренняя ошибка сервера
+            details: null
+          schema:
+            $ref: "#/components/schemas/Error"
+      description: Внутренняя ошибка сервера
+  schemas:
+    BatchResponse:
+      example:
+        batch_id: 101
+        supplier_id: 10
+        invoice_number: ТН-2026-0845
+        delivery_date: 2026-12-27
+        status: accepted
+      properties:
+        batch_id:
+          example: 101
+          format: int64
+          minimum: 1
+          title: batch_id
+          type: integer
+        supplier_id:
+          example: 10
+          format: int64
+          minimum: 1
+          title: supplier_id
+          type: integer
+        invoice_number:
+          example: ТН-2026-0845
+          maxLength: 50
+          title: invoice_number
+          type: string
+        delivery_date:
+          example: 2026-12-27
+          format: date
+          title: delivery_date
+          type: string
+        status:
+          enum:
+          - pending
+          - accepted
+          - rejected
+          example: accepted
+          title: status
+          type: string
+      required:
+      - batch_id
+      - delivery_date
+      - invoice_number
+      - status
+      - supplier_id
+      title: BatchResponse
+      type: object
+    VerifyPackagesRequest:
+      example:
+        batch_id: 101
+        datamatrix_codes:
+        - 0104607001234567215A1B2C3D4E5F6
+        - 0104607001234567215X9Y8Z7W6V5U4
+      properties:
+        batch_id:
+          description: batches.batch_id
+          example: 101
+          format: int64
+          minimum: 1
+          title: batch_id
+          type: integer
+        datamatrix_codes:
+          example:
+          - 0104607001234567215A1B2C3D4E5F6
+          - 0104607001234567215X9Y8Z7W6V5U4
+          items:
+            maxLength: 150
+            minLength: 16
+            type: string
+          maxItems: 500
+          minItems: 1
+          title: datamatrix_codes
+          type: array
+      required:
+      - batch_id
+      - datamatrix_codes
+      title: VerifyPackagesRequest
+      type: object
+    VerifyPackagesResponse:
+      example:
+        task_id: 550e8400-e29b-41d4-a716-446655440000
+        status: queued
+      properties:
+        task_id:
+          example: 550e8400-e29b-41d4-a716-446655440000
+          format: uuid
+          title: task_id
+          type: string
+        status:
+          enum:
+          - queued
+          - processing
+          example: queued
+          title: status
+          type: string
+      required:
+      - status
+      - task_id
+      title: VerifyPackagesResponse
+      type: object
+    StockBalanceResponse:
+      example:
+        gtin: "04607001234567"
+        trade_name: Парацитамол
+        available_quantity: 240
+      properties:
+        gtin:
+          example: "04607001234567"
+          pattern: "^[0-9]{14}$"
+          title: gtin
+          type: string
+        trade_name:
+          example: Парацитамол
+          title: trade_name
+          type: string
+        available_quantity:
+          example: 240
+          minimum: 0
+          title: available_quantity
+          type: integer
+      required:
+      - available_quantity
+      - gtin
+      - trade_name
+      title: StockBalanceResponse
+      type: object
+    WriteoffCreateRequest:
+      example:
+        code_id: 5042
+        department_id: 3
+        reason: Выдача в хирургическое отделение
+      properties:
+        code_id:
+          description: marking_codes.code_id
+          example: 5042
+          format: int64
+          minimum: 1
+          title: code_id
+          type: integer
+        department_id:
+          description: departments.department_id
+          example: 3
+          format: int64
+          minimum: 1
+          title: department_id
+          type: integer
+        reason:
+          example: Выдача в хирургическое отделение
+          maxLength: 255
+          minLength: 3
+          title: reason
+          type: string
+      required:
+      - code_id
+      - department_id
+      - reason
+      title: WriteoffCreateRequest
+      type: object
+    WriteoffResponse:
+      example:
+        writeoff_id: 12
+        code_id: 5042
+        department_id: 3
+        writeoff_date: 2000-01-23T04:56:07.000+00:00
+      properties:
+        writeoff_id:
+          example: 12
+          format: int64
+          title: writeoff_id
+          type: integer
+        code_id:
+          example: 5042
+          format: int64
+          title: code_id
+          type: integer
+        department_id:
+          example: 3
+          format: int64
+          title: department_id
+          type: integer
+        writeoff_date:
+          format: date-time
+          title: writeoff_date
+          type: string
+      required:
+      - code_id
+      - department_id
+      - writeoff_date
+      - writeoff_id
+      title: WriteoffResponse
+      type: object
+    Error:
+      example:
+        code: BAD_REQUEST
+        message: Некорректные данные запроса
+        details: details
+      properties:
+        code:
+          example: BAD_REQUEST
+          title: code
+          type: string
+        message:
+          example: Некорректные данные запроса
+          title: message
+          type: string
+        details:
+          nullable: true
+          title: details
+          type: string
+      required:
+      - code
+      - message
+      title: Error
+      type: object

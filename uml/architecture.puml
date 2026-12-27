@@ -1,0 +1,31 @@
+plantuml
+@startuml
+left to right direction
+skinparam packageStyle rectangle
+
+' Акторы
+actor "Кладовщик склада" as storekeeper
+actor "Старшая медсестра" as headnurse
+actor "ИС «Честный Знак»" as chestnyznak
+
+' Система
+rectangle "Система ГИС-МЕД" {
+  usecase "Сканировать коды (DataMatrix)" as scan
+  usecase "Проверить валидность кодов" as check
+  usecase "Оприходовать партию" as accept
+  usecase "Сформировать акт расхождений" as discrepancy
+  usecase "Заблокировать партию" as block
+  usecase "Подписать документ о приемке" as sign
+}
+
+' Действия
+storekeeper --> scan
+storekeeper --> accept
+storekeeper --> discrepancy
+storekeeper --> block
+headnurse --> sign
+
+scan .> check 
+check <-- chestnyznak : проверка
+
+@enduml
